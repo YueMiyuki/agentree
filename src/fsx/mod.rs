@@ -606,8 +606,18 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     patiently(|| os::rename(from, to), os::is_busy)
 }
 
+/// Opens a file, also if somebody deletes the one that was there. Until that is done, Windows denies access to it.
+pub fn open(path: &Path, options: &fs::OpenOptions) -> io::Result<fs::File> {
+    patiently(|| options.open(path), os::is_busy)
+}
+
+/// Reads a file, also if somebody replaces it. Until that is done, Windows denies access to it.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    patiently(|| fs::read(path), os::is_busy)
+}
+
 /// Tries again for a moment while another program has a file open, such as a virus scanner (Windows only).
-fn patiently<E>(attempt: impl Fn() -> Result<(), E>, is_busy: impl Fn(&E) -> bool) -> Result<(), E> {
+fn patiently<T, E>(attempt: impl Fn() -> Result<T, E>, is_busy: impl Fn(&E) -> bool) -> Result<T, E> {
     let mut wait = Duration::from_millis(5);
     loop {
         match attempt() {

@@ -248,7 +248,7 @@ pub struct Start {
 impl Slot {
     /// Reads the description of a checkout.
     pub fn read(file: &Path) -> Option<Self> {
-        let record: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        let record: Value = serde_json::from_slice(&fsx::read(file).ok()?).ok()?;
         // Every record has these. Without one of them, nobody knows what may be done with the checkout.
         if ["id", "path", "base_port", "phase"].iter().any(|name| record.get(name).is_none()) {
             return None;
