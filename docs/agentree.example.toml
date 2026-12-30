@@ -1,0 +1,71 @@
+# agentree.toml, at the top of the main checkout. Everything in it is optional, and most projects need none of it.
+# It is only read from the main checkout, so a branch cannot bring its own commands. After a change, checkouts that
+# exist get it with the next agentree new or run, except skip and share. docs/reference.md says more about each setting.
+
+# A command or a list of commands. They run at the top of a new checkout when its files, packages, ports and databases
+# are in place. sh runs them, and cmd on Windows. Each must be able to run twice: one that has failed is tried again.
+setup = ["pnpm db:migrate"]
+
+# Where new checkouts are made, as seen from the main checkout. By default they are beside it: shop-1, shop-2 and so on.
+# agentree hides a directory inside of the main checkout from git.
+dir = "../shop-checkouts"
+
+# If there are more checkouts than this, agentree gives back the oldest ones that an agent has made, if this agent has
+# ended and nothing there is uncommitted. Their databases are deleted. Those of Claude Code sessions stay for 14 days,
+# so that you can resume the session, unless there are more than twice as many. Checkouts that you have made in a
+# terminal stay. The default is 16.
+slots = 16
+
+# With true, a directory keeps its name when the next branch gets it, and with it the caches that depend on the path:
+# Go, Gradle, Xcode, Bazel, CMake. But an agent session that is resumed later can find another branch there.
+reuse-paths = false
+
+# Ports on this machine on which agentree may copy databases although it cannot tell whether they lead to another
+# machine: those of tunnels and of proxies such as PgBouncer.
+trusted-ports = [6432]
+
+# Exceptions for files that git ignores, which are copied otherwise. No wildcards.
+[files]
+skip = ["data/dumps"]       # never copied
+share = ["data/models"]     # a link to the main checkout, so a change reaches all checkouts
+# Caches that agentree does not know: a name, or the end of a path. They stay in a checkout for the next branch, and
+# agentree rm does not keep them for you.
+cache = [".mytool", "assets/fetched"]
+
+# Ports of your own servers that agentree cannot find in .env files or package.json. Each checkout gets another one for
+# each, wherever .env files mention localhost:8000 and as AGENTREE_PORT_API in agentree run. If the port is that of a
+# service in compose.yaml, each checkout has this service for itself.
+[ports]
+api = 8000
+
+# More variables for agentree run and agentree env. Ports and databases in them are replaced as in .env files.
+[env]
+ADMIN_URL = "http://localhost:8000/admin"
+
+# Postgres, Redis and SQLite need nothing here. For any other database, name it and give two commands. They run in the
+# main checkout and find the old and the new name in AGENTREE_DB_SOURCE and AGENTREE_DB. drop must also work if there is
+# no such database. In .env files, the new name is used in local addresses such as mysql://localhost:3306/shop and in
+# variables such as DB_DATABASE. These are for MySQL and MongoDB as the services "db" and "mongo" of compose.yaml.
+[[database]]
+name = "shop"
+create = '''
+docker compose exec -T db bash -eo pipefail -c '
+  export MYSQL_PWD=$MYSQL_ROOT_PASSWORD
+  mysqladmin -uroot create $1
+  mysqldump -uroot --single-transaction --routines --events $0 | mysql -uroot $1
+' $AGENTREE_DB_SOURCE $AGENTREE_DB
+'''
+drop = '''
+docker compose exec -T db bash -c '
+  MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot -e "drop database if exists $0"
+' $AGENTREE_DB
+'''
+
+[[database]]
+name = "events"
+create = '''
+docker compose exec -T mongo bash -o pipefail -c '
+  mongodump --quiet --archive --db=$0 | mongorestore --quiet --archive --nsFrom="$0.*" --nsTo="$1.*"
+' $AGENTREE_DB_SOURCE $AGENTREE_DB
+'''
+drop = 'docker compose exec -T mongo mongosh --quiet $AGENTREE_DB --eval "db.dropDatabase()"'

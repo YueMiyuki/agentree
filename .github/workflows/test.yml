@@ -1,0 +1,78 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --locked
+
+  # Where the file system can share blocks, files are copied in another way.
+  shared-blocks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Mount a Btrfs volume
+        run: |
+          sudo apt-get install --yes btrfs-progs
+          truncate --size 4G "$RUNNER_TEMP/disk"
+          mkfs.btrfs --quiet "$RUNNER_TEMP/disk"
+          mkdir "$RUNNER_TEMP/btrfs"
+          sudo mount -o loop "$RUNNER_TEMP/disk" "$RUNNER_TEMP/btrfs"
+          sudo chown "$USER" "$RUNNER_TEMP/btrfs"
+      - run: TMPDIR="$RUNNER_TEMP/btrfs" cargo test --locked
+
+  servers:
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [14, 16, 18]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: pw
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+      redis:
+        image: valkey/valkey:8-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --bin agentree --test services -- --ignored --test-threads=1
+        env:
+          AGENTREE_TEST_POSTGRES: postgres://postgres:pw@127.0.0.1:5432/postgres
+          AGENTREE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          AGENTREE_TEST_REDIS: 127.0.0.1:6379
+
+  oldest-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.93 --profile minimal
+      - run: cargo +1.93 check --locked

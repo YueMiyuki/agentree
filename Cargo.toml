@@ -1,0 +1,66 @@
+[package]
+name = "agentree"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Give every branch or coding agent its own dependencies, build cache, database and ports, in well under a second"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["git", "worktree", "agents", "development", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["/.github"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+lexopt = "0.3.2"
+md-5 = "0.11.0"
+memchr = "2.7"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
