@@ -12,7 +12,7 @@ use crate::state::{Phase, Slot, Start, now};
 use crate::visitors::{around, glance, names};
 use crate::{agents, fsx, git, inherit, work};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -203,6 +203,11 @@ fn is_unfinished(slot: &Slot) -> bool {
     slot.is_begun() || slot.is_unfinished()
 }
 
+/// Whether somebody prepares a checkout at the moment.
+fn is_in_work(pool: &Pool, slot: &Slot) -> bool {
+    is_unfinished(slot) && (pool.store.is_in_work(&slot.id) || is_busy_elsewhere(slot))
+}
+
 /// The same for programs.
 pub fn json(pool: &Pool, slot: &Slot, report: Option<&crate::prepare::Report>) -> Value {
     let start =
@@ -230,7 +235,11 @@ pub fn json(pool: &Pool, slot: &Slot, report: Option<&crate::prepare::Report>) -
 fn state(pool: &Pool, slot: &Slot) -> &'static str {
     match slot.phase {
         Phase::Chosen | Phase::Changing | Phase::Ready if is_unfinished(slot) => {
-            if pool.store.is_in_work(&slot.id) || is_busy_elsewhere(slot) { "changing" } else { "interrupted" }
+            if is_in_work(pool, slot) {
+                "changing"
+            } else {
+                "interrupted"
+            }
         }
         Phase::Chosen | Phase::Changing | Phase::Ready | Phase::Kept if !slot.path.exists() || pool.is_lost(slot) => {
             "missing"
@@ -376,10 +385,13 @@ pub fn list(pool: &Pool) -> String {
     let has_server = |slot: &Slot| !slot.start.is_empty();
     let place = if used.iter().any(has_server) { "URL" } else { "PORTS" };
     let mut rows = vec![["BRANCH", "STATE", place, "PATH"].map(str::to_owned)];
-    // Not later, because these threads start programs themselves.
+    // Not later, because these threads start programs themselves. They also look for checkouts that were moved, and lock
+    // those for a moment.
     let programs = around(&used);
+    let busy: HashSet<&str> = used.iter().filter(|slot| is_in_work(pool, slot)).map(|slot| &*slot.id).collect();
     let described = std::thread::scope(|scope| {
-        let describe: Vec<_> = used.iter().map(|slot| scope.spawn(|| describe(pool, slot, &programs))).collect();
+        let describe = |slot| describe(pool, slot, busy.contains(&*slot.id), &programs);
+        let describe: Vec<_> = used.iter().map(|slot| scope.spawn(move || describe(slot))).collect();
         describe.into_iter().map(|thread| thread.join().unwrap_or_default()).collect::<Vec<_>>()
     });
     for (slot, state) in used.iter().zip(described) {
@@ -447,15 +459,13 @@ fn title(pool: &Pool, slot: &Slot) -> String {
 }
 
 /// The state of a checkout in a few words. `programs` are those [around it](around).
-fn describe(pool: &Pool, slot: &Slot, programs: &[(Process, PathBuf)]) -> String {
+fn describe(pool: &Pool, slot: &Slot, is_in_work: bool, programs: &[(Process, PathBuf)]) -> String {
     // The day that has begun counts, as in the promise that `rm` makes.
     let days = || (slot.used + KEPT_DAYS * 86_400).saturating_sub(now()).div_ceil(86_400).max(1);
     let left = || duration(Duration::from_secs(days() * 86_400));
     let lost = if slot.path.exists() { "replaced by another checkout" } else { "directory is missing" };
     match slot.phase {
-        _ if is_unfinished(slot) && (pool.store.is_in_work(&slot.id) || is_busy_elsewhere(slot)) => {
-            "being prepared".into()
-        }
+        _ if is_in_work => "being prepared".into(),
         _ if pool.is_hidden(slot) => "cannot be seen from here".into(),
         Phase::Chosen | Phase::Changing => "preparation was interrupted".into(),
         Phase::Kept if pool.is_lost(slot) => format!("{lost}, forgotten in {}", left()),

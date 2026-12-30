@@ -1,5 +1,6 @@
 //! Locks between processes.
 
+use crate::fsx;
 use anyhow::{Context, Result};
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -10,7 +11,7 @@ pub struct Lock(File);
 
 impl Lock {
     fn open(path: &Path) -> Result<File> {
-        let opened = File::options().create(true).truncate(false).write(true).open(path);
+        let opened = fsx::open(path, File::options().create(true).truncate(false).write(true));
         opened.with_context(|| format!("cannot open {}", path.display()))
     }
 
@@ -62,6 +63,35 @@ mod tests {
         assert!(Lock::try_take(&path).unwrap().is_none());
         drop(held);
         assert!(Lock::try_take(&path).unwrap().is_some());
+    }
+
+    /// The lock of a checkout is deleted together with it, and somebody may want it at that moment.
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_can_be_taken_while_somebody_deletes_its_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lock");
+        drop(Lock::take(&path).unwrap());
+        let file = File::options().access_mode(DELETE).open(&path).unwrap();
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let size = size_of_val(&info) as u32;
+        // SAFETY: the handle is open, and `info` is what belongs to this class.
+        let ok = unsafe {
+            SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const info).cast(), size)
+        };
+        assert_ne!(ok, 0);
+        assert_eq!(File::open(&path).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let deletion = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(file);
+        });
+        assert!(Lock::try_take(&path).unwrap().is_some());
+        deletion.join().unwrap();
     }
 
     #[cfg(unix)]
