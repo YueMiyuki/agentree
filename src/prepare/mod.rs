@@ -847,8 +847,8 @@ fn make_parent(path: &Path) -> Result<()> {
 fn put_link(original: &Path, link: &Path) -> Result<()> {
     fsx::remove(link)?;
     make_parent(link)?;
-    let is_dir = fsx::meta(original).is_ok_and(|meta| meta.kind == fsx::Kind::Dir);
-    let make = if is_dir { fsx::make_dir_link } else { fsx::make_file_link };
+    // The original may itself be a link to a directory. Windows has another kind of links for files.
+    let make = if original.is_dir() { fsx::make_dir_link } else { fsx::make_file_link };
     make(original, link).with_context(|| format!("cannot link {}", link.display()))
 }
 

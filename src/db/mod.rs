@@ -1183,11 +1183,12 @@ mod tests {
             let fixture = Fixture::new("agentree test socket");
             let dir = tempfile::tempdir().unwrap();
             let far = (fixture.target.host.as_str(), fixture.target.port);
-            place::testing::tunnel_from_socket(&dir.path().join(".s.PGSQL.5432"), far);
+            // If the server is in a container that publishes this number, that is found, and is indeed on this machine.
+            place::testing::tunnel_from_socket(&dir.path().join(".s.PGSQL.1"), far);
             let host = dir.path().to_str().unwrap().to_owned();
-            let target = Postgres { host, port: 5432, ..fixture.target.clone() };
+            let target = Postgres { host, port: 1, ..fixture.target.clone() };
             let error = super::super::provide(&target, &fixture.name, owner()).unwrap_err().to_string();
-            assert!(error.contains(".s.PGSQL.5432 may lead to another machine"), "{error}");
+            assert!(error.contains(".s.PGSQL.1 may lead to another machine"), "{error}");
         }
 
         #[test]

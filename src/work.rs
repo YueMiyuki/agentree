@@ -16,6 +16,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -329,7 +330,35 @@ pub fn has_changed(top: &Path, time: i128) -> Result<bool> {
 /// Files keep their times when somebody moves their directory to a checkout. But that directory has another number than the
 /// one that was in its place before.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Dirs(BTreeMap<PathBuf, String>);
+pub struct Dirs {
+    numbers: BTreeMap<PathBuf, String>,
+    /// Only on Windows.
+    files: Option<Files>,
+}
+
+/// Which files were in these directories, as [numbers](Self::number).
+///
+/// On Windows, a file that somebody overwrites with a copy of another one gets the times of that one. So nothing shows when
+/// this has happened, only that the file is not the one from before.
+#[derive(Serialize, Deserialize)]
+struct Files {
+    /// When this was written down, in nanoseconds since 1970.
+    time: i128,
+    numbers: HashSet<u64>,
+}
+
+impl Files {
+    fn number(path: &Path, meta: &Meta) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        (path, meta.mtime, meta.size).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Whether a file was replaced, although its times are from before.
+    fn is_replaced(&self, path: &Path, meta: &Meta) -> bool {
+        meta.kind == Kind::File && meta.latest <= self.time && !self.numbers.contains(&Self::number(path, meta))
+    }
+}
 
 impl Dirs {
     /// Where this is kept in the git directory of a checkout. It can be large, and few commands need it. It does not go with
@@ -338,7 +367,12 @@ impl Dirs {
 
     /// Finds the directories above some `ignored` paths, and those below them as far as [`own_files`] looks there.
     pub fn around<'a>(top: &Path, ignored: impl IntoIterator<Item = &'a PathBuf>) -> Self {
-        let found = Mutex::new(BTreeMap::new());
+        let (found, files) = (Mutex::new(BTreeMap::new()), Mutex::new(HashSet::new()));
+        let note = |path: &Path, meta: &Meta| {
+            if cfg!(windows) && meta.kind == Kind::File {
+                par::lock(&files).insert(Files::number(path, meta));
+            }
+        };
         let add = |dir: &Path| {
             // JSON has no other names. Without its number, a directory counts as one that somebody has moved.
             if let Some(number) = fsx::number(&top.join(dir)).filter(|_| dir.to_str().is_some()) {
@@ -351,22 +385,38 @@ impl Dirs {
         par::run(par::io_threads(), above.into_iter().collect(), |dir, _| add(dir));
         par::run(par::io_threads(), paths, |(path, is_inside), more| {
             let dir = top.join(&path);
-            let is_dir = is_inside || fsx::meta(&dir).is_ok_and(|meta| meta.kind == Kind::Dir);
+            let look = |meta: Meta| {
+                note(&path, &meta);
+                meta.kind == Kind::Dir
+            };
+            let is_dir = is_inside || fsx::meta(&dir).is_ok_and(look);
             let is_searched = || policy::is_scratch(&dir) || !policy::can_be_made_again(&dir, is_inside);
             if is_dir && is_searched() && !fsx::exists(&dir.join(".git")) {
                 add(&path);
+                if cfg!(windows) {
+                    // The list has the times and sizes as well.
+                    for item in fsx::list(&dir).unwrap_or_default() {
+                        let path = path.join(&item.name);
+                        note(&path, &item.meta);
+                        more.extend((item.meta.kind == Kind::Dir).then_some((path, true)));
+                    }
+                    return;
+                }
                 // There may be many files, and their times do not matter.
                 let entries = fs::read_dir(fsx::literal(&dir)).into_iter().flatten().flatten();
                 let dirs = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
                 more.extend(dirs.map(|entry| (path.join(entry.file_name()), true)));
             }
         });
-        Self(found.into_inner().unwrap_or_default())
+        // Not in the checkout, whose own time would change.
+        let time = if cfg!(windows) { top.parent().and_then(|dir| fsx::now(dir).ok()) } else { None };
+        let files = time.map(|time| Files { time, numbers: files.into_inner().unwrap_or_default() });
+        Self { numbers: found.into_inner().unwrap_or_default(), files }
     }
 
     /// Whether a directory is one of them.
     fn has(&self, top: &Path, path: &Path) -> bool {
-        self.0.get(path).is_some_and(|number| fsx::number(&top.join(path)).as_ref() == Some(number))
+        self.numbers.get(path).is_some_and(|number| fsx::number(&top.join(path)).as_ref() == Some(number))
     }
 
     /// Writes this down for the next [`own_files`] of a checkout.
@@ -451,7 +501,11 @@ impl<'a> Search<'a> {
     /// Searches directories with everything in them, and returns what was found, also before. All of that is in `paths`.
     fn finish(self, dirs: Vec<(PathBuf, Place)>, paths: &[PathBuf]) -> Vec<PathBuf> {
         par::run(par::io_threads(), dirs, |(dir, place), more| match fsx::list(&self.top.join(&dir)) {
-            Ok(items) => items.iter().for_each(|item| self.look_at(dir.join(&item.name), &item.meta, place, more)),
+            Ok(items) => items.iter().for_each(|item| {
+                let path = dir.join(&item.name);
+                let meta = fsx::current(&self.top.join(&path), &item.meta);
+                self.look_at(path, &meta, place, more);
+            }),
             // It may hold anything.
             Err(_) => self.add(dir),
         });
@@ -477,7 +531,11 @@ impl<'a> Search<'a> {
     /// Whether somebody has made something here since then, or has changed it or moved it here. A directory counts as changed
     /// only if it is another one now: its time also moves with every new entry.
     fn is_moved(&self, path: &Path, meta: &Meta) -> bool {
-        self.is_late(meta) && (meta.kind != Kind::Dir || !self.dirs.has(self.top, path))
+        let is_replaced = || self.dirs.files.as_ref().is_some_and(|files| files.is_replaced(path, meta));
+        match meta.kind {
+            Kind::Dir => self.is_late(meta) && !self.dirs.has(self.top, path),
+            _ => self.is_late(meta) || is_replaced(),
+        }
     }
 
     /// Whether the main checkout has everything that is in a directory, apart from what is left out.

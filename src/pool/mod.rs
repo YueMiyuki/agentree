@@ -196,8 +196,12 @@ impl Pool {
                     })
                 }
                 Choice::Spent(slot) => {
-                    passed.push(slot.id.clone());
                     self.renew_now(&slot.id)?;
+                    // It may have kept its name, and then it is the one to take.
+                    let is_ready = |slot: &Slot| slot.phase == Phase::Free && !slot.spent;
+                    if !self.store.load(&slot.id).as_ref().is_some_and(is_ready) {
+                        passed.push(slot.id);
+                    }
                     None
                 }
                 Choice::New(slot, lock, target) => Some(self.grow(slot, lock, target)?),

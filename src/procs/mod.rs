@@ -337,6 +337,22 @@ mod tests {
     }
 
     #[test]
+    fn working_in_finds_a_process_that_was_started_behind_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        crate::fsx::make_dir_link(&real, &link).unwrap();
+        let words = if cfg!(windows) { ["ping", "-n", "60", "127.0.0.1"] } else { ["sh", "-c", "exec sleep $0", "60"] };
+        let mut child = std::process::Command::new(words[0]);
+        let mut child = child.args(&words[1..]).current_dir(&link).stdout(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let found = working_in(&crate::path::canonical(&real).unwrap());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(found.iter().map(|process| process.pid).collect::<Vec<_>>(), [child.id()]);
+    }
+
+    #[test]
     fn working_in_finds_a_process_by_its_directory_and_stop_ends_it() {
         let dir = tempfile::tempdir().unwrap();
         let inside = dir.path().join("a").join("b");

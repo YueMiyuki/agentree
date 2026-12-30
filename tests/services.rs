@@ -50,7 +50,9 @@ impl<'a> StandIn<'a> {
                 case "$name" in [A-Z]*) eval "$name=\${$name-\"$value\"}" ;; esac
             done < "$file"
             eval "echo \"$(sed 's/"/\\"/g' answer.json)\"""#,
-            ">>\"%~dp0calls\" echo %*& if \"%1\"==\"compose\" (type answer.json) else if exist \"%~dp0off\" (exit /b 1) \
+            // Only one program at a time can write to a file like that.
+            "rem\r\n:again\r\n@>>\"%~dp0calls\" echo %*|| goto again\r\n\
+             @if \"%1\"==\"compose\" (type answer.json) else if exist \"%~dp0off\" (exit /b 1) \
              else if exist \"%~dp0%1.txt\" type \"%~dp0%1.txt\"",
         );
         Self { lab, dir }

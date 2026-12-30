@@ -80,6 +80,11 @@ pub fn identity(path: &Path) -> Option<(u64, u64)> {
     fs::symlink_metadata(path).ok().map(|meta| (meta.dev(), meta.ino()))
 }
 
+/// What is in the list of a directory is always true.
+pub fn current(_path: &Path, listed: &Meta) -> Meta {
+    *listed
+}
+
 /// How many names a file has.
 pub fn names(_file: &Path, meta: &Meta) -> u64 {
     meta.links
