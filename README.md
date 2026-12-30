@@ -73,13 +73,25 @@ The benchmark is part of the tests, so you can run it on a repository of your ow
 
 ## Install
 
-In a clone of this repository:
+On macOS and Linux, these commands put the program into `~/.local/bin`, which has to be in your `PATH`:
 
 ```sh
-cargo install --path .
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/YueMiyuki/agentree/releases/latest/download/agentree-$(uname -s)-$(uname -m).tar.gz" |
+  tar xz -C ~/.local/bin agentree
 ```
 
-It needs Rust 1.93 or later to build and git to run. There is no daemon and nothing else to set up.
+On Windows, unpack `agentree.exe` from the file for [x86-64](https://github.com/YueMiyuki/agentree/releases/latest/download/agentree-Windows-x86_64.zip)
+or [ARM](https://github.com/YueMiyuki/agentree/releases/latest/download/agentree-Windows-arm64.zip) into a directory in your `PATH`.
+
+With Rust 1.93 or later, you can also build it yourself:
+
+```sh
+cargo install --locked --git https://github.com/YueMiyuki/agentree
+```
+
+Do not leave out the address: `agentree` on crates.io is a different program. This one needs git to run. There is no
+daemon and nothing else to set up.
 
 ## Use it by hand
 

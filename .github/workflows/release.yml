@@ -1,0 +1,93 @@
+# Tests and builds the program on each system. For a tag such as v0.1.0, the files go into a draft on the releases page,
+# which somebody publishes by hand. A pull request that changes what is built here only tries it.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml, Cargo.toml, Cargo.lock]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The names are what uname says, so one command in the README fits all of them.
+          - { name: Darwin-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: Darwin-x86_64, os: macos-26-intel, target: x86_64-apple-darwin }
+          - { name: Linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: Linux-aarch64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: Windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: Windows-arm64, os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    env:
+      NAME: agentree-${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add "$TARGET"
+      - run: cargo test --locked --no-fail-fast --target "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+        env:
+          # Without this, the program needs the Visual C++ runtime, which not every Windows has.
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      - name: Compare the version with the tag
+        run: |
+          version=$("target/$TARGET/release/agentree" --version)
+          echo "$version"
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$version" = "agentree ${GITHUB_REF_NAME#v}" ]
+      - name: Pack
+        run: |
+          mkdir files
+          cp README.md LICENSE-MIT LICENSE-APACHE "target/$TARGET/release/"
+          cd "target/$TARGET/release"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$GITHUB_WORKSPACE/files/$NAME.zip" agentree.exe README.md LICENSE-MIT LICENSE-APACHE
+          else
+            tar czf "$GITHUB_WORKSPACE/files/$NAME.tar.gz" agentree README.md LICENSE-MIT LICENSE-APACHE
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: files/*
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: sha256sum agentree-* > SHA256SUMS
+        working-directory: files
+      # So that "gh attestation verify" can tell that a file was built here.
+      - uses: actions/attest@v4
+        with:
+          subject-path: files/agentree-*
+      - run: gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
