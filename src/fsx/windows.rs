@@ -75,7 +75,10 @@ fn query<T: Default>(file: &File, class: i32) -> io::Result<T> {
 
 /// Reads a directory in large pieces, with everything we want to know about each entry.
 pub fn list(dir: &Path) -> io::Result<Vec<Item>> {
-    let handle = open(dir, FILE_LIST_DIRECTORY)?;
+    // Like everywhere else, a link to a directory lists what is in that one.
+    let mut options = OpenOptions::new();
+    let handle =
+        options.access_mode(FILE_LIST_DIRECTORY).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(literal(dir))?;
     let mut items = Vec::new();
     // The entries need 8-byte alignment.
     let mut buffer = vec![0_u64; 8192];
@@ -140,6 +143,13 @@ pub fn meta(path: &Path) -> io::Result<Meta> {
         mode: basic.FileAttributes & FILE_ATTRIBUTE_READONLY,
         links: u64::from(standard.NumberOfLinks),
     })
+}
+
+/// What is true now of something that was in the list of its directory. NTFS keeps a copy of the times there, which can be
+/// behind: that of a directory in which something was made or deleted, and that of a file with another change than of its
+/// contents.
+pub fn current(path: &Path, listed: &Meta) -> Meta {
+    meta(path).unwrap_or(*listed)
 }
 
 /// What the letter of a network drive stands for, such as `\\server\share`.
@@ -226,7 +236,8 @@ pub fn make_file_link(target: &Path, link: &Path) -> io::Result<()> {
 /// Makes a junction: a link to a directory that needs no privilege.
 pub fn make_dir_link(target: &Path, link: &Path) -> io::Result<()> {
     let wide = |text: &OsStr| text.encode_wide().collect::<Vec<u16>>();
-    let printed = wide(target.as_os_str());
+    // Nothing resolves the target later, so a slash would be a part of a name in there.
+    let printed = wide(normalize(target).as_os_str());
     let mut substitute = wide(OsStr::new(r"\??\"));
     substitute.extend_from_slice(&printed);
     let short = |n: usize| u16::try_from(n).map_err(|_| io::Error::from(io::ErrorKind::InvalidFilename));

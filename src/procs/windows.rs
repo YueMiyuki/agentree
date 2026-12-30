@@ -5,13 +5,14 @@ use std::ffi::OsString;
 use std::ops::Range;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -149,8 +150,22 @@ fn parameter(pid: u32, offset: u64) -> Option<OsString> {
     peek::<u16>(&process, address, usize::from(length) / 2).map(|text| OsString::from_wide(&text))
 }
 
+/// A process keeps the path that it was started with. That can lead through a link or a drive made with `subst`, or have
+/// short names such as `PROGRA~1`.
 pub fn directory(pid: u32) -> Option<PathBuf> {
-    parameter(pid, 0x38).map(|path| crate::path::normalize(Path::new(&path)))
+    let path = crate::path::normalize(Path::new(&parameter(pid, 0x38)?));
+    let resolved = is_near(&path).then(|| crate::path::canonical(&path).ok()).flatten();
+    Some(resolved.unwrap_or(path))
+}
+
+/// Whether a path is on a drive of this computer. Another computer that does not answer would keep us waiting.
+fn is_near(path: &Path) -> bool {
+    const REMOTE: u32 = 4;
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+    let Prefix::Disk(letter) = prefix.kind() else { return false };
+    let top = [letter.into(), b':'.into(), b'\\'.into(), 0];
+    // SAFETY: the name ends with a zero.
+    unsafe { GetDriveTypeW(top.as_ptr()) != REMOTE }
 }
 
 /// Good enough to recognize a program. Every program divides its command line into words in its own way.

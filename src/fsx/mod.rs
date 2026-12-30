@@ -66,6 +66,11 @@ pub fn list(dir: &Path) -> io::Result<Vec<Item>> {
     os::list(dir)
 }
 
+/// What is true now of something that [`list`] has found. On Windows, the times in the list can be behind.
+pub fn current(path: &Path, listed: &Meta) -> Meta {
+    os::current(path, listed)
+}
+
 /// The paths of the entries of a directory. None if it cannot be read.
 pub fn children(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
@@ -387,16 +392,17 @@ pub fn has_changed(root: &Path, since: i128, names: bool, ignore: &(dyn Fn(&OsSt
             return;
         }
         for item in list(&dir).unwrap_or_default().into_iter().filter(|item| !ignore(&item.name)) {
-            let is_dir = item.meta.kind == Kind::Dir;
+            let (path, is_dir) = (dir.join(&item.name), item.meta.kind == Kind::Dir);
+            let meta = if is_dir && names { os::current(&path, &item.meta) } else { item.meta };
             // A file that package managers share between projects counts as changed whenever it gets another name.
-            let is_shared = !is_dir && item.meta.links > 1;
-            let changed = if is_shared { item.meta.mtime } else { item.meta.ctime };
+            let is_shared = !is_dir && meta.links > 1;
+            let changed = if is_shared { meta.mtime } else { meta.ctime };
             if changed > since && (names || !is_dir) {
                 found.store(true, Ordering::Relaxed);
                 return;
             }
             if is_dir {
-                more.push(dir.join(&item.name));
+                more.push(path);
             }
         }
     });

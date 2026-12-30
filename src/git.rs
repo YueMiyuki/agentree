@@ -86,6 +86,10 @@ pub fn forget_repository(command: &mut Command) {
 pub fn command(dir: &Path) -> Command {
     let mut command = Command::new(program());
     forget_repository(&mut command);
+    if cfg!(test) {
+        // The developer may have every tag signed, for example.
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    }
     if let Some(above) = dir.parent() {
         // If the checkout has lost its link to the repository, git would go up and work on another one:
         // the main checkout, or a home directory that is under version control.

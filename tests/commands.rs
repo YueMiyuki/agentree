@@ -81,7 +81,8 @@ impl Guest {
 
     /// Whether it was still running and has ended by itself.
     fn leave(mut self) -> bool {
-        self.0.stdin.take().unwrap().write_all(b"\n").is_ok() && self.0.wait().unwrap().success()
+        // For `cmd`, an empty line is a failure.
+        self.0.stdin.take().unwrap().write_all(b"go\n").is_ok() && self.0.wait().unwrap().success()
     }
 }
 

@@ -244,7 +244,10 @@ impl Lab {
 
 /// Runs a command and collects what it prints.
 pub fn say(command: &mut Command) -> Said {
-    command.output().unwrap_or_else(|error| panic!("cannot run {command:?}: {error}")).into()
+    let said: Said = command.output().unwrap_or_else(|error| panic!("cannot run {command:?}: {error}")).into();
+    // This is only shown if the test fails.
+    println!("{:?} {:?}: {}\n{}", command.get_program(), command.get_args(), said.code, said.err);
+    said
 }
 
 /// Runs a command that gets JSON as its input, and collects what it prints.

@@ -452,8 +452,11 @@ takes that back and deletes the databases and containers; directory and packages
   can forget checkouts. `agentree new` repairs that, but nothing is staged any more, and for a submodule you have to
   delete its directory and run `git submodule update --init`.
 - Databases and containers are only deleted by the system on which the checkout was made.
-- On Windows, agentree was only tried in Wine. A network path needs a drive letter: `net use * \\server\share`. Python
-  environments are installed anew. End servers of your own, such as `node server.js`, before you call `agentree rm`.
+- On Windows, agentree passes its tests on the machines of GitHub, but nobody has used it for daily work there yet. A
+  network path needs a drive letter: `net use * \\server\share`. Python environments are installed anew. End servers of
+  your own, such as `node server.js`, before you call `agentree rm`.
+- Windows gives a file that is overwritten with a copy the times of the original. agentree notices that for ignored
+  files, but not in a clone of another repository inside of an ignored directory if nothing else has changed there.
 
 ## Moving, copying or deleting a project
 

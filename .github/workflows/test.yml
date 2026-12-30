@@ -27,7 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
 
   # Where the file system can share blocks, files are copied in another way.
   shared-blocks:
@@ -43,7 +43,7 @@ jobs:
           mkdir "$RUNNER_TEMP/btrfs"
           sudo mount -o loop "$RUNNER_TEMP/disk" "$RUNNER_TEMP/btrfs"
           sudo chown "$USER" "$RUNNER_TEMP/btrfs"
-      - run: TMPDIR="$RUNNER_TEMP/btrfs" cargo test --locked
+      - run: TMPDIR="$RUNNER_TEMP/btrfs" cargo test --locked --no-fail-fast
 
   servers:
     strategy:
@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked --bin agentree --test services -- --ignored --test-threads=1
+      - run: cargo test --locked --no-fail-fast --bin agentree --test services -- --ignored --test-threads=1
         env:
           AGENTREE_TEST_POSTGRES: postgres://postgres:pw@127.0.0.1:5432/postgres
           AGENTREE_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

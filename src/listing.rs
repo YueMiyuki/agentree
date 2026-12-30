@@ -14,7 +14,7 @@ use crate::par;
 use crate::path::from_git;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -277,10 +277,14 @@ pub fn sort_out(top: &Path, index: &Index, paths: &BTreeSet<PathBuf>) -> Result<
     let candidates: Vec<PathBuf> = paths.iter().filter(|path| !tracked.contains(*path)).cloned().collect();
     let ignored = ignored_among(top, index, &candidates)?;
     let is_dir = |path: &Path| fsx::meta(&top.join(path)).is_ok_and(|meta| meta.kind == Kind::Dir);
+    let is_link = |path: &Path| fsx::meta(&top.join(path)).is_ok_and(|meta| meta.kind == Kind::Link);
     let mut extras = Extras::default();
     let mut unclear: Vec<PathBuf> = tracked.into_iter().filter(|path| is_dir(path)).collect();
+    let mut links: Vec<PathBuf> = Vec::new();
     for path in candidates {
-        if ignored.contains(&path) {
+        if cfg!(windows) && !ignored.contains(&path) && is_link(&path) {
+            links.push(path);
+        } else if ignored.contains(&path) {
             extras.ignored.push(path);
         } else if is_dir(&path) {
             unclear.push(path);
@@ -309,6 +313,19 @@ pub fn sort_out(top: &Path, index: &Index, paths: &BTreeSet<PathBuf>) -> Result<
         extras.untracked.extend(closed);
         extras.untracked.sort_unstable();
     }
+    if !links.is_empty() {
+        // There, a link to a directory is a directory for git, and only a rule for all that is behind it covers the link.
+        let options = ["--exclude-standard", "--directory", "--no-empty-directory"];
+        let shown = ask(top, index, &links, |top, links| others_among(top, links, &options))?;
+        let is_shown = |link: &PathBuf| shown.iter().any(|path| path.starts_with(link));
+        let (untracked, ignored): (Vec<_>, Vec<_>) = links.into_iter().partition(is_shown);
+        extras.untracked.extend(untracked);
+        extras.ignored.extend(ignored);
+        extras.untracked.sort_unstable();
+    }
+    if cfg!(windows) {
+        stop_at_links(&mut extras, is_link);
+    }
     // Pixi has its settings beside what it has installed, so each entry counts for itself.
     for dir in extras.ignored.extract_if(.., |path| path.ends_with(".pixi") && is_dir(path)).collect::<Vec<_>>() {
         let items = fsx::list(&top.join(&dir)).unwrap_or_default();
@@ -319,6 +336,26 @@ pub fn sort_out(top: &Path, index: &Index, paths: &BTreeSet<PathBuf>) -> Result<
         leave_out_tracked(index, &mut extras.untracked);
     }
     Ok(extras)
+}
+
+/// Names links instead of what git has found behind them: that belongs to somebody else.
+fn stop_at_links(extras: &mut Extras, is_link: impl Fn(&Path) -> bool) {
+    let mut known: HashMap<PathBuf, bool> = HashMap::new();
+    let mut link_above = |path: &Path| {
+        let above: Vec<&Path> = path.ancestors().skip(1).filter(|dir| *dir != Path::new("")).collect();
+        let mut above = above.into_iter().rev();
+        above.find(|dir| *known.entry(dir.to_path_buf()).or_insert_with(|| is_link(dir))).map(Path::to_path_buf)
+    };
+    for paths in [&mut extras.untracked, &mut extras.ignored] {
+        for path in paths.iter_mut() {
+            if let Some(link) = link_above(path) {
+                *path = link;
+            }
+        }
+        paths.sort_unstable();
+        paths.dedup();
+    }
+    extras.ignored.retain(|path| extras.untracked.binary_search(path).is_err());
 }
 
 /// What `git ls-files --others` lists among `paths` and in those of them that are directories.
@@ -382,6 +419,21 @@ mod tests {
         let (top, index) = open(&dir);
         let expected =
             Extras { ignored: paths(&["b/target", "c/.gitignore", "c/a.log"]), untracked: paths(&["c/notes.md"]) };
+        assert_eq!(extras(&top, &index).unwrap(), expected);
+    }
+
+    /// On Windows, git looks behind such a link.
+    #[test]
+    fn extras_names_a_link_to_a_directory_but_nothing_behind_it() {
+        let (dir, outside) = (repo(&[(".gitignore", "models/*\n"), ("src/a.txt", "x")]), tempfile::tempdir().unwrap());
+        // This is how a link that agentree has made is hidden.
+        write(dir.path(), &[(".git/info/exclude", "/models\n!/models/\n*.bin\n")]);
+        write(outside.path(), &[("a", ""), ("b.bin", "")]);
+        for link in ["models", "other", "src/in"] {
+            fsx::make_dir_link(outside.path(), &dir.path().join(link)).unwrap();
+        }
+        let (top, index) = open(&dir);
+        let expected = Extras { ignored: paths(&["models"]), untracked: paths(&["other", "src/in"]) };
         assert_eq!(extras(&top, &index).unwrap(), expected);
     }
 

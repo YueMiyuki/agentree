@@ -354,6 +354,19 @@ fn ignored_files_that_only_the_checkout_had_are_moved_aside() {
     assert!(said.err.contains("notes.local"), "{}", said.err);
 }
 
+/// As right after `agentree rm`, when the background process has not prepared it yet.
+#[test]
+fn a_checkout_that_was_just_given_back_keeps_its_path_for_the_next_branch_as_well() {
+    let lab = Lab::new(&[("a.txt", ""), ("agentree.toml", "reuse-paths = true\n")]);
+    let top = lab.checkout("x");
+    lab.agentree(&["rm", "x"]);
+    lab.settle();
+    let mut slot = lab.slots().remove(0);
+    slot["spent"] = true.into();
+    write(&lab.main, &[(".git/agentree/slots/shop-1.json", &slot.to_string())]);
+    assert_eq!(lab.checkout("y"), top);
+}
+
 #[test]
 fn files_of_two_branches_from_the_same_path_are_both_kept() {
     let lab = Lab::new(&[(".gitignore", "*.local\n"), ("agentree.toml", "reuse-paths = true\n")]);
@@ -585,7 +598,8 @@ fn a_shared_directory_is_there_without_a_change_for_git() {
             lab.agentree(&["rm", branch]);
         }
         lab.settle();
-        assert_eq!(lab.slots().len(), 1, "{rule}");
+        let slots = lab.slots();
+        assert_eq!(slots.len(), 1, "{rule}: {slots:?}");
         lab.verify();
     }
 }

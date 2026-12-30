@@ -1149,9 +1149,10 @@ fn an_installation_is_only_mentioned_if_something_was_missing() {
     for (manager, lockfile, place) in [("bun", "bun.lock", "node_modules"), ("uv", "uv.lock", SITE)] {
         for package in ["a-1.0.dist-info", "b-1.0.dist-info"] {
             let first = format!("{place}/a-1.0.dist-info/RECORD");
-            let lab = with_branch(&[(lockfile, "")], &[], &[(".venv/pyvenv.cfg", ""), (&first, "")]);
+            let lab = with_branch(&[(lockfile, "\n")], &[], &[(".venv/pyvenv.cfg", ""), (&first, "")]);
             wait();
-            write(&lab.main, &[(lockfile, "")]);
+            // On Windows, an empty file would keep its time.
+            write(&lab.main, &[(lockfile, "\n")]);
             let dir = format!("{place}/{package}");
             let unix = format!("mkdir -p {dir} && echo x > {dir}/new");
             let windows = format!("(if not exist {dir} mkdir {dir}) & echo x> {dir}/new").replace('/', "\\");
